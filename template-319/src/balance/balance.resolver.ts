@@ -1,15 +1,17 @@
-import { Resolver, Query, Mutation, Args, Int } from '@nestjs/graphql';
+import { Resolver, Query, Mutation, Args } from '@nestjs/graphql';
 import { BalanceService } from './balance.service.js';
 import { Balance } from './entities/balance.entity.js';
-import { CreateBalanceInput } from './dto/create-balance.input.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { Account } from './entities/account.entity.js';
 import { MoneyService } from '../utils/money.service.js';
 import { MounthlyStateEntity } from './entities/mounthly-state.entity.js';
 
 import GetBalance from './dto/get-balance.class.js';
-import CreateTransactionInput from './dto/replenish-account-input.class.js';
+import CreateTransactionInput, {
+  TransactionType,
+} from './dto/create-transaction-input.class.js';
 import TransactionStatus from './entities/transaction-status.class.js';
+import { BadRequestException } from '@nestjs/common';
 
 @Resolver(() => Balance)
 export class BalanceResolver {
@@ -20,15 +22,52 @@ export class BalanceResolver {
   ) {}
 
   @Mutation(() => TransactionStatus)
-  replenishAccount(
-    @Args('replenishAccountInput') replenishAccInput: CreateTransactionInput,
+  async createTransaction(
+    @Args('createTransactionInput') createTransaction: CreateTransactionInput,
   ) {
+    if (
+      createTransaction.transactionType === TransactionType.Replanishment &&
+      (createTransaction.accountTo === undefined ||
+        createTransaction.accountTo === null ||
+        createTransaction.accountTo <= 0)
+    ) {
+      throw new BadRequestException(
+        'For this transaction you need to specify accountTo',
+      );
+    }
+
+    if (
+      createTransaction.transactionType === TransactionType.Withdrawal &&
+      (createTransaction.accountFrom === undefined ||
+        createTransaction.accountFrom === null ||
+        createTransaction.accountFrom <= 0)
+    ) {
+      throw new BadRequestException(
+        'For this transaction you need to specify accountFrom',
+      );
+    }
+    if (
+      createTransaction.transactionType === TransactionType.Transfer &&
+      (createTransaction.accountFrom === undefined ||
+        createTransaction.accountFrom === null ||
+        createTransaction.accountFrom <= 0 ||
+        createTransaction.accountTo === undefined ||
+        createTransaction.accountTo === null ||
+        createTransaction.accountTo <= 0)
+    ) {
+      throw new BadRequestException(
+        'For this transaction you need to specify accountFrom and accountTo',
+      );
+    }
+
+    await this.balanceService.createTransaction(createTransaction);
+
     const result: TransactionStatus = {
-      transactionStatus: '',
+      transactionMsg: '',
       isSuccesful: false,
     };
 
-    console.log(replenishAccInput);
+    console.log(createTransaction);
     return result;
   }
 
