@@ -3,84 +3,69 @@
 Why this project is built the way it is, in the owner's own words. Each
 `<!-- OWNER: ... -->` block is for you to replace with your answer.
 
-
 ## Money type
 
-Chosen: `amount` is `Float` / `DOUBLE PRECISION`.
+Chosen: `amount` is `Float` / `DOUBLE PRECISION`. => BigInt better
 
-<!-- OWNER: which type you store and return amounts as, and why; what the
-README output would look like with the other option -->
-
+In my opinion, the best approach is the amount in cents => bigInt
 
 ## Primary keys and seed data
 
-Chosen: `SERIAL` ids.
-
-<!-- OWNER: what happens on the first insert after the seed, and how you
-handled it -->
-
+Chosen: `SERIAL` ids. i prepare UUID (UUIDv7 / UUIDv4) or GENERATED ALWAYS AS IDENTITY
+need to run next scripts
+SELECT setval(
+pg_get_serial_sequence('public.transactions', 'id'),
+COALESCE((SELECT MAX(id) FROM public.transactions), 0) + 1,
+false
+);
 
 ## Balance and available
 
-Chosen: _not decided yet_
+Chosen:
 
-<!-- OWNER: which transactions count towards balance and towards available
-(statuses, holds, parent_id), with an example from the data -->
-
+there is no information about the HELD transaction, so developers can make mistakes (ambiguous behavior)
 
 ## Monthly stats
 
 Chosen: _not decided yet_
 
-<!-- OWNER: how months are cut (time zone), what counts as income and
-expense (own-account transfers, refunds, chargebacks), and what you do about
-accounts in different currencies -->
-
+<!-- Store date in UTC -->
 
 ## Mutations and concurrency
 
 Chosen: _not decided yet_
 
-<!-- OWNER: what stops two concurrent withdrawals or transfers from
-overdrawing an account when the app runs in two replicas -->
-
+Use transactions SQL or prisma.$transaction
 
 ## Nested data in GraphQL
 
 Chosen: _not decided yet_
 
-<!-- OWNER: how user -> accounts -> transactions / monthlyStats are loaded,
-and what queries hit the database for the README query (without
-transactions) -->
-
+if you want to get part of data like Acc => good to use Prisma with many queries,
+for complete data it is better to use a stored procedure or sql (one query to the bd instead of many)
 
 ## Database initialization
 
 Chosen: _not decided yet_
 
-<!-- OWNER: how and where migrations run, what happens when two replicas
-start at the same time, and how you would make them run exactly once -->
-
+one instance block other i updated compose.yaml
 
 ## Dockerfile
 
 Chosen: _not decided yet_
 
-<!-- OWNER: what ends up in the final image and why; its size and start
-time -->
-
+Final image contains the entire node:alpine base plus a verbatim copy of your entire local project directory (node_modules, src/, dist/, .git/, .env), because there is no .dockerignore or multi-stage build.
+Image Size: ~550 MB – 950 MB
+Start Time: ~2.5 – 4.5 seconds (plus a 10-second delay on shutdown because npm run start:prod wraps node and blocks SIGTERM).
 
 ## Template conventions
 
-Chosen: _not decided yet_
+Chosen:
 
-<!-- OWNER: which conventions from .claude/skills you kept, changed or
-removed, and why -->
-
+i dont use AI (your requirments), so i skiped this folder
 
 ## What I delegated
 
-Chosen: _not decided yet_
+Chosen:
 
-<!-- OWNER: what you wrote or decided yourself, what you delegated to a
-tool, and how you checked the result -->
+i did all own (for generetion files i used - next g res)
