@@ -1,7 +1,10 @@
-import { Injectable } from '@nestjs/common';
-import { CreateBalanceInput } from './dto/create-balance.input.js';
-import { UpdateBalanceInput } from './dto/update-balance.input.js';
+import {
+  BadRequestException,
+  Injectable,
+  InternalServerErrorException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { Prisma } from '../generated/prisma/client.js';
 import { Balance } from './models/balance.type.js';
 import { RawAccountRow } from './models/raw-account-row.type.js';
 import { RawTransactionRow } from './models/raw-transaction-row.type.js';
@@ -9,8 +12,9 @@ import { AccountType } from './models/account.type.js';
 import { MounthlyState } from './models/mounthly-state.type.js';
 import { MoneyService } from '../utils/money.service.js';
 import TransactionStatus from './entities/transaction-status.class.js';
-import { Transaction } from '../generated/prisma/client.js';
-import CreateTransactionInput from './dto/replenish-account-input.class.js';
+import CreateTransactionInput, {
+  TransactionType,
+} from './dto/create-transaction-input.class.js';
 
 @Injectable()
 export class BalanceService {
@@ -113,31 +117,35 @@ export class BalanceService {
           ) {
             //count transaction
             countTransactions[tRow.account_from]++;
-            //balance
-            accBalance[tRow.account_from] -= BigInt(
-              Math.round(Number(tRow.amount) * 100),
-            );
-            //mounthly balance
-            moutnlyState[tRow.account_from].expense += BigInt(
-              Math.round(Number(tRow.amount) * 100),
-            );
             moutnlyState[tRow.account_from].count++;
+            //balance
+            //check status
+            if (tRow.status !== 'FAILED') {
+              accBalance[tRow.account_from] -= BigInt(
+                Math.round(Number(tRow.amount) * 100),
+              );
+              //mounthly balance
+              moutnlyState[tRow.account_from].expense += BigInt(
+                Math.round(Number(tRow.amount) * 100),
+              );
+            }
           }
           if (tRow.account_to !== null && accList.includes(tRow.account_to)) {
             countTransactions[tRow.account_to]++;
             //count transaction
             moutnlyState[tRow.account_to].count++;
             //balance
+            //check status
+            if (tRow.status !== 'FAILED') {
+              accBalance[tRow.account_to] += BigInt(
+                Math.round(Number(tRow.amount) * 100),
+              );
 
-            accBalance[tRow.account_to] += BigInt(
-              Math.round(Number(tRow.amount) * 100),
-            );
-
-            //mounthly balance
-            moutnlyState[tRow.account_to].income += BigInt(
-              Math.round(Number(tRow.amount) * 100),
-            );
-            moutnlyState[tRow.account_to].count++;
+              //mounthly balance
+              moutnlyState[tRow.account_to].income += BigInt(
+                Math.round(Number(tRow.amount) * 100),
+              );
+            }
           }
         }
       });
@@ -147,8 +155,6 @@ export class BalanceService {
         mounthStatistic.push(structuredClone(moutnlyState[acc]));
       });
     }
-
-    console.log(accBalance);
 
     //apdate result acc
     let allTransactions = 0;
@@ -170,29 +176,221 @@ export class BalanceService {
     return result;
   }
 
-  async replenischAccount(
-    replenishmentData: CreateTransactionInput,
+  async createTransaction(
+    transData: CreateTransactionInput,
   ): Promise<TransactionStatus> {
-    const result: TransactionStatus = {
-      transactionStatus: 'Succesful',
-      isSuccesful: false,
-    };
+    //checkdata accTo
+    if (
+      transData.accountTo !== null &&
+      transData.accountTo !== undefined &&
+      transData.accountTo > 0
+    ) {
+      const accExist = await this.prismaServ.account.findFirst({
+        where: { id: transData.accountTo },
+      });
+      if (accExist === null) {
+        return {
+          transactionMsg: 'AccountTo not found.',
+          isSuccesful: false,
+        };
+      }
+    }
+    //check accFrom
+    if (
+      transData.accountFrom !== null &&
+      transData.accountFrom !== undefined &&
+      transData.accountFrom > 0
+    ) {
+      const accExist = await this.prismaServ.account.findFirst({
+        where: { id: transData.accountFrom },
+      });
+      if (accExist === null) {
+        return {
+          transactionMsg: 'AccountFrom not found.',
+          isSuccesful: false,
+        };
+      }
+    }
+    //check parentId
+    if (
+      transData.parentId !== null &&
+      transData.parentId !== undefined &&
+      transData.parentId > 0
+    ) {
+      const accExist = await this.prismaServ.transaction.findFirst({
+        where: { id: transData.parentId },
+      });
+      if (accExist === null) {
+        return {
+          transactionMsg: 'Parent transaction not found.',
+          isSuccesful: false,
+        };
+      }
+    }
 
-    const res = await this.prismaServ.transaction.create({
-      data: {
-        accountFromId: replenishmentData.accountFrom,
-        accountToId: replenishmentData.accountTo,
-        amount: Number(replenishmentData.amount) / 100,
-        status: 'HELD',
-        parentId: replenishmentData.parentId,
-        createdAt: new Date(),
-      },
+    //Replanishment
+    if (transData.transactionType === TransactionType.Replanishment) {
+      if (
+        transData.accountTo === null ||
+        transData.accountTo === undefined ||
+        transData.accountTo <= 0
+      ) {
+        return {
+          transactionMsg: 'Invalid acc Id.',
+          isSuccesful: false,
+        };
+      }
+      //try create
+      try {
+        const res = await this.prismaServ.transaction.create({
+          data: {
+            accountFromId:
+              transData.accountFrom === null ||
+              transData.accountFrom === undefined ||
+              transData.accountFrom <= 0
+                ? null
+                : transData.accountFrom,
+            accountToId: transData.accountTo,
+            amount: Number(transData.amount) / 100,
+            status: transData.needConfirmation ? 'HELD' : 'COMPLETED',
+            parentId:
+              transData.parentId === null ||
+              transData.parentId === undefined ||
+              transData.parentId <= 0
+                ? null
+                : transData.accountFrom,
+            createdAt: new Date(),
+          },
+        });
+        return {
+          transactionMsg: `Succes. TransactionId: ${res.id}`,
+          isSuccesful: true,
+        };
+      } catch (err: unknown) {
+        if (err instanceof Prisma.PrismaClientKnownRequestError) {
+          if (err.code === 'P2003') {
+            throw new BadRequestException('Referenced account does not exist.');
+          }
+          if (err.code === 'P2002') {
+            throw new BadRequestException('Transaction already exists.');
+          }
+        }
+        throw new InternalServerErrorException('Failed to create transaction.');
+      }
+    }
+
+    //Whithdrawal and Transfer
+    if (transData.transactionType === TransactionType.Transfer) {
+      if (
+        transData.accountTo === null ||
+        transData.accountTo === undefined ||
+        transData.accountTo <= 0
+      ) {
+        return {
+          transactionMsg: 'Accountto can not be null or zero',
+          isSuccesful: false,
+        };
+      }
+    }
+
+    if (
+      transData.accountFrom === null ||
+      transData.accountFrom === undefined ||
+      transData.accountFrom <= 0
+    ) {
+      return {
+        transactionMsg: 'AccountFrom can not be null or zero',
+        isSuccesful: false,
+      };
+    }
+    //check balance
+    const accFromTransactions = await this.getAccTransactions(
+      transData.accountFrom,
+    );
+    if (
+      accFromTransactions === null ||
+      accFromTransactions === undefined ||
+      accFromTransactions.length === 0
+    ) {
+      return {
+        transactionMsg: 'Account from is empty',
+        isSuccesful: false,
+      };
+    }
+    let accBalance = 0n;
+    accFromTransactions.forEach((acc) => {
+      if (acc.status !== 'FAILED' && acc.direction === 'incoming') {
+        accBalance += BigInt(acc.amount * 100);
+      } else {
+        accBalance -= BigInt(acc.amount * 100);
+      }
     });
-    console.log(res);
-    return result;
+    if (accBalance < transData.amount) {
+      return {
+        transactionMsg: 'Balance accountFrom less than ',
+        isSuccesful: false,
+      };
+    }
+
+    //try create
+    try {
+      const res = await this.prismaServ.transaction.create({
+        data: {
+          accountFromId:
+            transData.accountFrom === null ||
+            transData.accountFrom === undefined ||
+            transData.accountFrom <= 0
+              ? null
+              : transData.accountFrom,
+          accountToId: transData.accountTo,
+          amount: Number(transData.amount) / 100,
+          status: transData.needConfirmation ? 'HELD' : 'COMPLETED',
+          parentId:
+            transData.parentId === null ||
+            transData.parentId === undefined ||
+            transData.parentId <= 0
+              ? null
+              : transData.accountFrom,
+          createdAt: new Date(),
+        },
+      });
+      return {
+        transactionMsg: `Succes. TransactionId: ${res.id}`,
+        isSuccesful: true,
+      };
+    } catch (err: unknown) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError) {
+        if (err.code === 'P2003') {
+          throw new BadRequestException('Referenced account does not exist.');
+        }
+        if (err.code === 'P2002') {
+          throw new BadRequestException('Transaction already exists.');
+        }
+      }
+      throw new InternalServerErrorException('Failed to create transaction.');
+    }
   }
 
   //private functions
+
+  private async getAccTransactions(
+    accId: number,
+  ): Promise<RawTransactionRow[]> {
+    const rows = await this.prismaServ.$queryRaw`
+     SELECT id, account_from, account_to, amount, status, parent_id, created_at, 'outgoing' AS direction
+FROM public.transactions as pt
+WHERE  account_from = ${accId} and pt.status !='FAILED'
+UNION ALL
+SELECT id, account_from, account_to, amount, status, parent_id, created_at, 'incoming' AS direction
+FROM public.transactions as pt
+WHERE account_to = ${accId} and pt.status !='FAILED'
+order by created_at asc`;
+    if (rows === null || !Array.isArray(rows) || rows.length === 0) {
+      return [] as RawTransactionRow[];
+    }
+
+    return rows as RawTransactionRow[];
+  }
 
   private async getUserAccounts(
     userName: string = 'Alice',
@@ -251,25 +449,5 @@ order by created_at asc;
     }
 
     return rows as RawTransactionRow[];
-  }
-
-  create(createBalanceInput: CreateBalanceInput) {
-    return 'This action adds a new balance';
-  }
-
-  findAll() {
-    return `This action returns all balance`;
-  }
-
-  findOne(id: number) {
-    return `This action returns a #${id} balance`;
-  }
-
-  update(id: number, updateBalanceInput: UpdateBalanceInput) {
-    return `This action updates a #${id} balance`;
-  }
-
-  remove(id: number) {
-    return `This action removes a #${id} balance`;
   }
 }
