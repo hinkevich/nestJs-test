@@ -68,4 +68,4 @@ i dont use AI (your requirments), so i skiped this folder
 
 Chosen:
 
-i did all own (for generetion files i used - next g res)
+I did everything myself (your requirments), for the generation files I used - "nest g res"
